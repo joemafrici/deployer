@@ -33,7 +33,16 @@ struct Args {
     /// Optional path to assets directory (HTML, JS, etc.) to deploy to /opt/<app_name>/
     #[arg(short = 'A', long)]
     assets_path: Option<PathBuf>,
+
+    /// Do not register the app with the Lighthouse dashboard. By default the
+    /// service is added to lighthouse.target (WantedBy), so it appears on the
+    /// dashboard automatically; pass this to opt out.
+    #[arg(long)]
+    no_monitor: bool,
 }
+
+/// systemd target the Lighthouse dashboard discovers its services from.
+const LIGHTHOUSE_TARGET: &str = "lighthouse.target";
 
 fn run_ssh_command(session: &Session, cmd: &str) -> Result<(String, i32)> {
     let mut channel = session.channel_session().context("Failed to open SSH channel")?;
@@ -268,6 +277,13 @@ fn main() -> Result<()> {
     } else {
         String::new()
     };
+    // Default: also wanted by lighthouse.target, so `systemctl enable` registers
+    // the app with the Lighthouse dashboard. `--no-monitor` skips that.
+    let wanted_by = if args.no_monitor {
+        "multi-user.target".to_string()
+    } else {
+        format!("multi-user.target {}", LIGHTHOUSE_TARGET)
+    };
     let unit_contents = format!(
         "[Unit]\n\
          Description={app_name}\n\
@@ -282,10 +298,11 @@ fn main() -> Result<()> {
          RestartSec=5\n\
          \n\
          [Install]\n\
-         WantedBy=multi-user.target\n",
+         WantedBy={wanted_by}\n",
         app_name = args.app_name,
         user = args.remote_username,
         working_dir = working_dir_line,
+        wanted_by = wanted_by,
     );
 
     let unit_path = format!("/etc/systemd/system/{}.service", args.app_name);
